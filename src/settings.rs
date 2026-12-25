@@ -219,10 +219,12 @@ ACTIVE.store(panel.h.0 as _,Ordering::Relaxed);
         match k{
             "primary_only_dock" if !self.yes("multi_display")=>"Multiple displays is off. Dragging between Docks needs two Docks.",
             "primary_only_dock" if self.yes(k)=>"One Dock disables dragging between displays.",
-            "glass_opacity" if self.string("reduce_transparency","auto")=="on"||g.solid&&self.string("reduce_transparency","auto")=="auto"=>"Solid surfaces override the opacity slider.",
+            "adaptive_wallpaper_tint" if !self.yes(k)=>"Both surfaces use the fallback color.",
+"search_override_win_key" if !self.yes("search_enabled")=>"Search is off. The Windows key keeps its normal action.",
+"glass_opacity" if self.string("reduce_transparency","auto")=="on"||g.solid&&self.string("reduce_transparency","auto")=="auto"=>"Solid surfaces override the opacity slider.",
             "auto_hide_dwell_ms" if !self.yes("auto_hide")=>"Enable auto-hide to use the edge delay.",
             "search_override_win_key" if self.yes(k)=>"Warning • Replaces the Start menu on a Windows key tap.",
-            "search_hotkey"|"search_override_win_key" if !self.yes("search_enabled")=>"Search is off.",
+            "search_hotkey" if !self.yes("search_enabled")=>"Search is off.",
             "control_center_enabled"|"launchpad_enabled"|"screenshots_enabled"=>"This feature is unavailable in this build.",
             "game_allowlist"|"game_denylist" if !self.yes("game_mode_enabled")=>"Game mode is off.",
             "clock_format" if !self.yes("show_clock")=>"The clock is hidden.",
@@ -426,6 +428,7 @@ self.foreground=None;
             }
             let Some(&Row(k,label,ref kind,hint))=s.items().get(i)else{return Ok(false);};
             s.help=hint.into();
+if k=="taskbar_mode"&&!s.draft.contains_key(k){s.draft.insert(k.into(),"none".into());}
             if x>=550.{return Ok(false);}
 if k=="scan" && !s.yes("game_mode_enabled"){s.help="Enable Game mode to scan for games.".into();return Ok(false);}
 if k=="search_override_win_key"&&!s.yes(k)&&unsafe{MessageBoxW(Some(s.panel.h),w!("A tap on the Windows key will open Search instead of Start. Continue?"),w!("Windows shortcut"),MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)}!=IDYES{return Ok(false);}
@@ -448,7 +451,7 @@ if k=="search_override_win_key"&&!s.yes(k)&&unsafe{MessageBoxW(Some(s.panel.h),w
                 }
                 Action=>{
                     match k{
-                        "refresh"=>notify(WALL_CHANGE),
+                        "refresh"=>{if self.cfg.adaptive{notify(WALL_CHANGE);}else{s.help="Enable wallpaper tint and click Apply first.".into();}},
                         "export"|"import"=>self.bundle(s,k=="export")?,
                         "scan" if s.library.is_none()=>{
                             let (tx,rx)=mpsc::channel();

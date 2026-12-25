@@ -118,6 +118,9 @@ WM_MOUSEACTIVATE if settings::owns(h)||search::ours(h) => return LRESULT(MA_ACTI
                 if w.0==SPI_SETDESKWALLPAPER.0 as usize{notify(WALL_CHANGE);}
             }
             WM_CAPTURECHANGED=>notify(CAPTURE_LOST),
+WM_PAINT if settings::owns(h)=>{
+    if GetUpdateRect(h,None,false).as_bool(){notify(settings::REDRAW);}
+}
 WM_DPICHANGED=>notify(RESET),
 WM_TIMECHANGE if h.0 as isize==BAR.load(Ordering::Relaxed)=>notify(RESET),
             WM_POWERBROADCAST => notify(UPDATE),
@@ -386,7 +389,7 @@ self.search_screen=self.bar.h;
 
     fn game_transition(&mut self){
         self.displays.check(&self.cfg);
-        if let Some(search)=&mut self.search{search.fullscreen(self.displays.hidden && self.search_screen==self.bar.h||self.displays.rest_game(self.search_screen));}
+        if let Some(search)=&mut self.search{search.fullscreen((self.displays.hidden && self.search_screen==self.bar.h)||self.displays.rest_game(self.search_screen));}
         if (self.displays.hidden&&self.owner_screen==self.bar.h)||self.displays.rest_game(self.owner_screen){
             self.dismiss_cards();
             if let Some(proxy)=&mut self.proxy{proxy.cancel();}
@@ -574,7 +577,9 @@ if blocked && pair && self.bottom.x==0.{self.dock.hide();}
             return if self.focus_surface{self.draw_menu(f,self.work)}else{Ok(())};
         }
         let dpi = self.g.dpi;
-        let show=!self.displays.hidden && (!self.cfg.hide||self.revealed==Some(self.dock.h)||self.displays.reveal.as_ref()==Some(&self.displays.screen.id));
+        // During capture the target Dock cannot receive mouse dwell events.
+let drag_over=self.displays.drag.as_ref().is_some_and(|drag|drag.target==self.dock.h);
+let show=!self.displays.hidden && (drag_over||!self.cfg.hide||self.revealed==Some(self.dock.h)||self.displays.reveal.as_ref()==Some(&self.displays.screen.id));
         let slide = f.step(&mut self.bottom, if show { 1. } else { 0. }, SLIDE);
         let space = (self.width - 16.-2.*self.cfg.margin).max(24.);
         let base = self.cfg.size.min(space / n - 8.).max(8.);
@@ -726,7 +731,7 @@ let tx = (a.center - tw * 0.5).clamp(0., (self.width - tw).max(0.));
                 (self.anchor - width / 2.).clamp(0., (self.width - width).max(0.))
             };
             let y = if self.front_menu {
-                self.g.bar_height()+4.
+                self.g.bar_height()+4.+(self.displays.screen.work.top-self.displays.screen.bounds.top)as f32/self.g.dpi
             } else {
                 (bottom - height - 6.).max(30.)
             };
@@ -745,7 +750,7 @@ let rows=if matches!(p,Popup::System)&&!self.cfg.enabled("settings_enabled"){&ro
         } else {
             (self.anchor - w / 2.).clamp(0., (self.width - w).max(0.))
         };
-        let y = if top { self.g.bar_height()+4. } else { bottom - h - 5. };
+        let y = if top { self.g.bar_height()+4.+(self.displays.screen.work.top-self.displays.screen.bounds.top) as f32/self.g.dpi } else { bottom - h - 5. };
         self.menu.draw(&self.g, x, y, w, h, 13., |g| {
             g.pill(rect(0.5, 0.5, w - 1., h - 1.), 13., 0.83 * alpha);
             for (i, text) in rows.iter().enumerate() {

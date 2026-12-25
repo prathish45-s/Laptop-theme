@@ -45,7 +45,7 @@ pub struct Extra{
     top:Spring,bottom:Spring,hover:Option<usize>,mouse:Option<f32>,
     lens:HashMap<String,Lens>,glass:Glass,hidden:bool,
 }
-pub struct Drag{pub point:POINT,pub windows:Vec<HWND>,pub exe:String,pub moved:bool}
+pub struct Drag{pub target:HWND,pub point:POINT,pub windows:Vec<HWND>,pub exe:String,pub moved:bool}
 pub struct Manager{pub main:HWND,
     pub screen:Screen,pub glass:Glass,
     rest:Vec<Extra>,
@@ -227,7 +227,7 @@ Ok(())
             if let Some(i)=self.hit(cursor){
                 let a=&self.apps[i];
                 if !a.windows.is_empty(){
-                    self.displays.drag=Some(Drag{point:msg.pt,windows:a.windows.clone(),exe:a.path.clone(),moved:false});
+                    self.displays.drag=Some(Drag{target:HWND::default(),point:msg.pt,windows:a.windows.clone(),exe:a.path.clone(),moved:false});
                     unsafe{let _=SetCapture(self.dock.h);}
                 }
             }
@@ -235,7 +235,14 @@ Ok(())
         if let Some(d)=&mut self.displays.drag{
             if msg.message==WM_MOUSEMOVE{
                 d.moved|=msg.pt.x.abs_diff(d.point.x)>6||msg.pt.y.abs_diff(d.point.y)>6;
-                if d.moved{return Ok(());}
+                if d.moved{
+let to=self.displays.rest.iter().filter(|other|!other.hidden).filter_map(|x|x.dock.as_ref().map(|dock|(&x.screen,dock.h))).find(|(m,_)|{
+let r=m.bounds;
+msg.pt.x>=r.left && msg.pt.x<r.right && msg.pt.y>=m.work.bottom-(120.*m.dpi)as i32 && msg.pt.y<r.bottom
+}).map(|(_,h)|h).unwrap_or_default();
+if to!=d.target{d.target=to;return self.render(false,true);}
+return Ok(());
+}
             }
             if msg.message==WM_LBUTTONUP{
 d.moved|=msg.pt.x.abs_diff(d.point.x)>6||msg.pt.y.abs_diff(d.point.y)>6;
@@ -263,7 +270,7 @@ unsafe fn cursor_position()->Result<POINT>{let mut p=POINT::default();unsafe{Get
 fn transfer(d:&Drag,to:&Screen){
     unsafe{
         for &h in &d.windows{
-            if !apps::same(h,&d.exe)||IsIconic(h).as_bool(){continue;}
+            if !apps::same(h,&d.exe)||!IsWindowVisible(h).as_bool()||IsIconic(h).as_bool(){continue;}
             let from=MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST);
             if from==to.monitor{continue;}
             let mut info=MONITORINFO{cbSize:size_of::<MONITORINFO>()as _,..Default::default()};

@@ -64,8 +64,9 @@ if e.HasKey(windows::core::h!("time"))?{let _=e.GetNamedString(windows::core::h!
     }
     let old=cfg.table();
 let changes=table.iter().filter(|(k,v)|old.get(*k)!=Some(*v)).count()+old.keys().filter(|k|!table.contains_key(*k)).count();
-    let mut summary=format!("Replace the current configuration? {changes} changed or added entries, {} pins, {} stacks.\nCalendar: {}.\nA config.toml.bak copy will be saved. Only import trusted settings: launch arguments and executable paths will be applied.",config.pins.len(),config.folders().len(),if events.is_some(){"replace with imported events"}else{"keep existing events"});
-    if !missing.is_empty(){summary+=&format!("\n{} external icons missing; standard icons will be used.\n{}",missing.len(),missing.into_iter().take(3).collect::<Vec<_>>().join("\n"));}
+    let mut summary=format!("Replace the current configuration? {changes} changed, removed or added entries, {} pins, {} stacks.\nCalendar: {}.\nA config.toml.bak copy will be saved. Only import trusted settings: launch arguments and executable paths will be applied.",config.pins.len(),config.folders().len(),if events.is_some(){"replace with imported events"}else{"keep existing events"});
+    summary+=&format!("\nTaskbar mode: {}. Windows key override: {}.",config.value("taskbar_mode","none"),config.win_tap);
+if !missing.is_empty(){summary+=&format!("\n{} external icons missing; standard icons will be used.\n{}",missing.len(),missing.into_iter().take(3).collect::<Vec<_>>().join("\n"));}
     Ok(Setup{config,events:events.map(String::from),summary})
 }
 pub fn snapshot(path:&Path)->Result<()>{
