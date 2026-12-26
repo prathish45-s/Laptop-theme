@@ -32,6 +32,7 @@ pub enum Field {
 Setting(&'static str),
     Args(String),
     Event(today::Date, Option<usize>),
+    FolderRename(usize),
 }
 pub struct Entry {
     window: HWND,
@@ -104,6 +105,7 @@ impl Entry {
 Field::Setting("search_hotkey"|"reveal_hotkey")=>w!("Use Alt, Ctrl, Shift or Win plus a letter, digit or Space."),
 Field::Setting(_)=>w!("Changes take effect when you click Apply in Settings."),
 Field::Args(_) => w!("Arguments only, e.g. --incognito. Clear to reset."),
+                Field::FolderRename(_) => w!("Enter a new name for this Launchpad folder."),
                 Field::Event(..) => {
                     w!("Title, optionally preceded by a 24-hour time, e.g. 14:30 Team meeting")
                 }

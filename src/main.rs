@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 mod anim;
 mod config;
+mod log;
 #[allow(unsafe_code)]
 #[path = "win32/mod.rs"]
 mod win32;

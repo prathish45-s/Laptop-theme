@@ -10,6 +10,10 @@ const WALL_CHANGE:u32=WM_APP+51;
 const SETTINGS:u32=WM_APP+52;
 const REVEAL_END:usize=7;
 const CAPTURE_LOST:u32=WM_APP+56;
+const TASKBAR_RECOVER:u32=WM_APP+58;
+const POWER_SUSPEND:u32=WM_APP+59;
+const POWER_RESUME:u32=WM_APP+60;
+const TRAY_CLICK:u32=WM_APP+61;
 const REVEAL:i32=0x53d;
 #[path = "../dock_items.rs"]
 mod dock_items;
@@ -18,6 +22,10 @@ mod input_box;
 mod stacks;
 #[path = "../today.rs"]
 mod today;
+#[path = "../launchpad.rs"]
+mod launchpad;
+#[path = "../explorer_quicklook.rs"]
+mod explorer_quicklook;
 use dock_items::*;
 #[path = "../minimize_anim.rs"]
 mod minimize_anim;
@@ -68,6 +76,7 @@ const PREVIEW_DWELL: usize = 5;
 const PREVIEW_EXIT: usize = 6;
 
 static BAR: AtomicIsize = AtomicIsize::new(0);
+static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn notify(id: u32) {
     let h = BAR.load(Ordering::Relaxed);
     if h != 0 {
@@ -78,7 +87,20 @@ fn notify(id: u32) {
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        let tb_created = TASKBAR_CREATED.load(Ordering::Relaxed);
+        if tb_created != 0 && m == tb_created && h.0 as isize == BAR.load(Ordering::Relaxed) {
+            crate::log::info("TaskbarCreated received; scheduling recovery");
+            notify(TASKBAR_RECOVER);
+            return LRESULT(0);
+        }
         match m {
+            taskbar::TRAY_MSG if h.0 as isize == BAR.load(Ordering::Relaxed) => {
+                let event = (l.0 & 0xffff) as u32;
+                if matches!(event, WM_RBUTTONUP | WM_LBUTTONUP | WM_CONTEXTMENU) {
+                    notify(TRAY_CLICK);
+                }
+                return LRESULT(0);
+            }
             WM_DROPFILES => {
                 dock_items::drop_paths(w);
                 return LRESULT(0);
@@ -97,7 +119,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let _ = PostMessageW(Some(h), SEARCH_BLUR, WPARAM(h.0 as _), LPARAM(0));
             }
             WM_CLOSE if settings::owns(h)=>{notify(settings::CLOSE);return LRESULT(0);}
-WM_MOUSEACTIVATE if settings::owns(h)||search::ours(h) => return LRESULT(MA_ACTIVATE as isize),
+            WM_CLOSE if explorer_quicklook::ours(h) => {
+                notify(explorer_quicklook::CLOSE);
+                return LRESULT(0);
+            }
+            WM_CLOSE if launchpad::ours(h) => {
+                notify(launchpad::LAUNCHPAD_SHOW);
+                return LRESULT(0);
+            }
+WM_MOUSEACTIVATE if settings::owns(h)||search::ours(h)||launchpad::ours(h)||explorer_quicklook::ours(h) => return LRESULT(MA_ACTIVATE as isize),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_CLOSE if search::ours(h) => {
                 notify(SEARCH_CLOSE);
@@ -123,7 +153,11 @@ WM_PAINT if settings::owns(h)=>{
 }
 WM_DPICHANGED=>notify(RESET),
 WM_TIMECHANGE if h.0 as isize==BAR.load(Ordering::Relaxed)=>notify(RESET),
-            WM_POWERBROADCAST => notify(UPDATE),
+            WM_POWERBROADCAST if h.0 as isize == BAR.load(Ordering::Relaxed) => match w.0 as u32 {
+                PBT_APMSUSPEND => notify(POWER_SUSPEND),
+                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => notify(POWER_RESUME),
+                _ => notify(UPDATE),
+            },
             _ => (),
         }
         DefWindowProcW(h, m, w, l)
@@ -227,7 +261,8 @@ fn system(index: usize) {
                     report(&e.to_string());
                 }
             }
-            4 => PostQuitMessage(0),5=>notify(SETTINGS),
+            5 => notify(SETTINGS),
+            6 => notify(launchpad::LAUNCHPAD_SHOW),
             _ => (),
         }
     }
@@ -243,7 +278,15 @@ enum Popup {
 impl Popup {
     fn rows(&self) -> &[&str] {
         match self {
-            Self::System => &["Show Desktop", "Task Manager", "Lock", "Sleep", "Quit","Settings…"],
+            Self::System => &[
+                "Show Desktop",
+                "Task Manager",
+                "Lock",
+                "Sleep",
+                "Quit",
+                "Settings…",
+                "Launchpad",
+            ],
             Self::Logo => &["Choose Menu Logo…", "Reset Menu Logo"],
             _ => &[],
         }
@@ -258,6 +301,8 @@ reveal_bound:bool,
     focus_surface:bool,
     render_pending:bool,
     search: Option<search::Search>,
+    launchpad: launchpad::Launchpad,
+    explorer_ql: explorer_quicklook::ExplorerQuickLook,
     tiles: dock_items::Dock,
     today: Option<today::Today>,
     stack: Option<stacks::Stack>,
@@ -267,6 +312,7 @@ reveal_bound:bool,
     generation: u64,
     foreground: Option<(String, HWND)>,
     menu_scale: f32,
+    tray: taskbar::Tray,
     bar: Panel,
     dock: Panel,
     menu: Panel,
@@ -323,6 +369,8 @@ impl Ui {
             menu_scale: 1.,
             search: (cfg.search || (cfg.quicklook && (cfg.dock.stacks || cfg.dock.downloads)))
                 .then(|| search::Search::new(bar.h, &cfg)),
+            launchpad: launchpad::Launchpad::new(&cfg),
+            explorer_ql: explorer_quicklook::ExplorerQuickLook::new(cfg.explorer_space_quicklook),
             cards: if cfg.previews_enabled {
                 Some(preview::Preview::new(&g)?)
             } else {
@@ -335,6 +383,7 @@ impl Ui {
             },
             status: status::Status::new(bar.h),
             time: clock(bar.h,&cfg.clock_format),
+            tray: taskbar::Tray::new(bar.h),
             bar,
             dock,
             menu: Panel::new(&g, false)?,
@@ -367,6 +416,7 @@ impl Ui {
         };
         ui.metrics()?;
         ui.refresh();
+        ui.explorer_ql.fullscreen(ui.displays.hidden);
         wallpaper_tint::request(&mut ui.displays,&ui.cfg);
         ui.bind_reveal();
         Ok(ui)
@@ -389,7 +439,10 @@ self.search_screen=self.bar.h;
 
     fn game_transition(&mut self){
         self.displays.check(&self.cfg);
-        if let Some(search)=&mut self.search{search.fullscreen((self.displays.hidden && self.search_screen==self.bar.h)||self.displays.rest_game(self.search_screen));}
+        let full = (self.displays.hidden && self.search_screen==self.bar.h)||self.displays.rest_game(self.search_screen);
+        if let Some(search)=&mut self.search{search.fullscreen(full);}
+        self.explorer_ql.fullscreen(full || self.displays.hidden);
+        if full { self.launchpad.close(); }
         if (self.displays.hidden&&self.owner_screen==self.bar.h)||self.displays.rest_game(self.owner_screen){
             self.dismiss_cards();
             if let Some(proxy)=&mut self.proxy{proxy.cancel();}
@@ -481,7 +534,9 @@ self.g.tint(self.displays.glass.current[0]);
             }
         }
         let searched=self.draw_search(&mut f)?;
-        if bar || dock || searched {
+        let lp_drawn = self.launchpad.draw(&self.g, &mut f, self.width, self.work)?;
+        let ql_drawn = self.explorer_ql.draw(&self.g, &mut f, self.width, self.work)?;
+        if bar || dock || searched || lp_drawn || ql_drawn {
             self.g.commit()?;
         }
         if f.active {
@@ -741,8 +796,20 @@ let tx = (a.center - tw * 0.5).clamp(0., (self.width - tw).max(0.));
             });
         }
         let w = 190. * scale;
-        let rows = p.rows();
-let rows=if matches!(p,Popup::System)&&!self.cfg.enabled("settings_enabled"){&rows[..5]}else{rows};
+        let rows: Vec<&str> = if matches!(p, Popup::System) {
+            p.rows()
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(i, _)| {
+                    (*i != 5 || self.cfg.enabled("settings_enabled"))
+                        && (*i != 6 || self.cfg.launchpad_enabled)
+                })
+                .map(|(_, s)| s)
+                .collect()
+        } else {
+            p.rows().to_vec()
+        };
         let h = (rows.len() as f32 * 32. + 12.) * scale;
         let top = matches!(p, Popup::System | Popup::Logo);
         let x = if top {
@@ -925,7 +992,14 @@ fn clock_width(&self)->f32{if self.cfg.enabled("show_clock"){((self.time.chars()
                         && let Some(i) = self.row
                     {
                         self.open = false;
-                        if i!=5||self.cfg.enabled("settings_enabled"){system(i);}
+                        let target = if !self.cfg.enabled("settings_enabled") && i == 5 {
+                            if self.cfg.launchpad_enabled { 6 } else { return; }
+                        } else if i == 6 && !self.cfg.launchpad_enabled {
+                            return;
+                        } else {
+                            i
+                        };
+                        system(target);
                     }
                 } else {
                     self.popup_input(m, p);
@@ -1027,7 +1101,57 @@ let h = msg.hwnd;
             }
             return self.render(false, false);
         }
+        if self.explorer_ql.owns(msg.hwnd) && self.explorer_ql.message(msg, &self.g) {
+            if self.ticking {
+                return Ok(());
+            }
+            return self.render(false, false);
+        }
+        if self.launchpad.owns(msg.hwnd) {
+            let (handled, rename) = self.launchpad.message(msg, &self.g, self.bar.h);
+            if let Some((fidx, current)) = rename {
+                self.entry = input_box::Entry::new(
+                    input_box::Field::FolderRename(fidx),
+                    "Rename Folder",
+                    &current,
+                    self.g.dpi,
+                )
+                .ok();
+            }
+            if handled {
+                if self.ticking {
+                    return Ok(());
+                }
+                return self.render(false, false);
+            }
+        }
         match msg.message {
+            launchpad::LAUNCHPAD_SHOW if self.cfg.launchpad_enabled && !self.displays.hidden => {
+                let installed: Vec<String> = self
+                    .apps
+                    .iter()
+                    .filter(|a| a.tile.is_none())
+                    .map(|a| a.path.clone())
+                    .collect();
+                self.launchpad.open(&self.g, &installed)?;
+                bar = true;
+                dock = true;
+            }
+            explorer_quicklook::TRIGGER if !self.displays.hidden => {
+                self.explorer_ql.trigger(&self.g)?;
+                bar = true;
+                dock = true;
+            }
+            explorer_quicklook::CLOSE => {
+                self.explorer_ql.close();
+                bar = true;
+                dock = true;
+            }
+            explorer_quicklook::READY => {
+                self.explorer_ql.ready(&self.g);
+                bar = true;
+                dock = true;
+            }
             REFRESH_TILES => {
                 self.tiles.pending |= msg.wParam.0 as u8;
                 timer(self.bar.h, DEBOUNCE, 130);
@@ -1081,6 +1205,75 @@ notify(settings::REDRAW);
                 timer(self.bar.h, SCAN, 65);
                 return Ok(());
             }
+            TASKBAR_RECOVER => {
+                crate::log::info("Applying TaskbarCreated recovery");
+                taskbar::reapply(self.cfg.taskbar);
+                self.tray.restore();
+                if !self.displays.hidden {
+                    self.bar.raise_topmost();
+                    self.dock.raise_topmost();
+                }
+                self.displays.raise_z_order();
+                self.refresh();
+                bar = true;
+                dock = true;
+            }
+            POWER_SUSPEND => {
+                crate::log::info("System suspending; clearing transient timers and overlays");
+                unsafe {
+                    for id in [DWELL, LEAVE, PREVIEW_DWELL, PREVIEW_EXIT, REVEAL_END] {
+                        let _ = KillTimer(Some(self.bar.h), id);
+                    }
+                }
+                self.cancel_drag();
+                self.dismiss_cards();
+                if let Some(p) = &mut self.proxy {
+                    p.cancel();
+                }
+                self.open = false;
+                self.edge = None;
+                self.revealed = None;
+                return Ok(());
+            }
+            POWER_RESUME => {
+                crate::log::info("System resumed; refreshing clock, displays, status, and wallpaper tint");
+                self.metrics()?;
+                self.status.update(true);
+                wallpaper_tint::request(&mut self.displays, &self.cfg);
+                notify(settings::REDRAW);
+                self.refresh();
+                bar = true;
+                dock = true;
+            }
+            TRAY_CLICK => {
+                match self.tray.menu(self.cfg.enabled("settings_enabled")) {
+                    taskbar::TrayAction::RestoreAndQuit => {
+                        crate::log::info("Tray requested restore taskbar & quit");
+                        taskbar::restore();
+                        unsafe { PostQuitMessage(0); }
+                        return Ok(());
+                    }
+                    taskbar::TrayAction::Show => {
+                        self.displays.reveal = Some(self.displays.screen.id.clone());
+                        self.displays.check(&self.cfg);
+                        self.bar.raise_topmost();
+                        self.dock.raise_topmost();
+                        self.displays.raise_z_order();
+                        timer(self.displays.main, REVEAL_END, 2200);
+                        bar = true;
+                        dock = true;
+                    }
+                    taskbar::TrayAction::Settings => {
+                        notify(SETTINGS);
+                        return Ok(());
+                    }
+                    taskbar::TrayAction::Quit => {
+                        unsafe { PostQuitMessage(0); }
+                        return Ok(());
+                    }
+                    taskbar::TrayAction::None => return Ok(()),
+                }
+            }
             RESET => {
                 self.metrics()?;
 notify(settings::REDRAW);
@@ -1109,6 +1302,11 @@ notify(settings::REDRAW);
                         }
                         self.tiles.flush();
                         return Ok(());
+                    }
+                    launchpad::FOLDER_DWELL => {
+                        if self.launchpad.on_dwell() {
+                            dock = true;
+                        }
                     }
                     MINUTE => {
                         self.update_clock();
@@ -1241,6 +1439,8 @@ fn report(s: &str) {
 }
 fn start() -> Result<()> {
     unsafe {
+        let tb_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        TASKBAR_CREATED.store(tb_msg, Ordering::Relaxed);
         let wc = WNDCLASSW {
             hInstance: GetModuleHandleW(None)?.into(),
             lpszClassName: CLASS,
@@ -1253,6 +1453,10 @@ fn start() -> Result<()> {
         }
         let mut ui = Ui::new()?;
         let _taskbar = taskbar::Guard::install(ui.cfg.taskbar)?;
+        crate::log::info(&format!(
+            "Frostbar started (taskbar_mode={})",
+            ui.cfg.value("taskbar_mode", "none")
+        ));
         ui.metrics()?;
         ui.refresh();
         let _hooks = apps::Hooks::listen(ui.bar.h)?;
@@ -1299,17 +1503,58 @@ BAR.store(0, Ordering::Relaxed);
         self.bar.hide();
     }
 }
+struct SingleInstance(HANDLE);
+impl SingleInstance {
+    fn acquire() -> Result<Option<Self>> {
+        use windows::Win32::System::Threading::CreateMutexW;
+        unsafe {
+            let handle = CreateMutexW(None, true, w!("Local\\Frostbar.SingleInstance"))?;
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                let _ = CloseHandle(handle);
+                return Ok(None);
+            }
+            Ok(Some(Self(handle)))
+        }
+    }
+}
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 pub fn run() {
-    if std::env::args_os()
-        .skip(1)
-        .any(|arg| arg == "--restore-taskbar")
-    {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|arg| arg == "--restore-taskbar") {
+        crate::log::info("Running --restore-taskbar");
         if let Err(e) = taskbar::recover() {
+            crate::log::error(&format!("--restore-taskbar failed: {e}"));
             report(&e.to_string());
         }
         return;
     }
+    if let Some((parent_pid, saved_state)) = taskbar::parse_watchdog_args(&args) {
+        if let Err(e) = taskbar::run_watchdog(parent_pid, &saved_state) {
+            crate::log::error(&format!("Watchdog failed: {e}"));
+        }
+        return;
+    }
+    let _instance = match SingleInstance::acquire() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            crate::log::info("Duplicate instance detected; exiting");
+            return;
+        }
+        Err(e) => {
+            crate::log::error(&format!("Single-instance mutex error: {e}"));
+            report(&e.to_string());
+            return;
+        }
+    };
     std::panic::set_hook(Box::new(|info| {
+        crate::log::error(&format!("PANIC: {info}"));
         taskbar::restore();
         notify(WM_CLOSE);
         let _ = std::fs::write(
@@ -1325,19 +1570,27 @@ pub fn run() {
             )
             .as_bool()
         {
+            crate::log::error(&format!("DPI awareness failed: {e}"));
             report(&e.to_string());
             return;
         }
         if let Err(e) = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
+            crate::log::error(&format!("CoInitializeEx failed: {e}"));
             report(&e.to_string());
             return;
         }
         let result = std::panic::catch_unwind(start);
         CoUninitialize();
         match result {
-            Ok(Ok(())) => (),
-            Ok(Err(e)) => report(&e.to_string()),
-            Err(_) => report("Frostbar closed after an unexpected error."),
+            Ok(Ok(())) => crate::log::info("Frostbar exited cleanly"),
+            Ok(Err(e)) => {
+                crate::log::error(&format!("Startup/runtime error: {e}"));
+                report(&e.to_string());
+            }
+            Err(_) => {
+                crate::log::error("Frostbar closed after an unexpected panic");
+                report("Frostbar closed after an unexpected error.");
+            }
         }
     }
 }

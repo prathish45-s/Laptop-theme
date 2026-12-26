@@ -129,6 +129,9 @@ Field::Args(path) => {
                     report(&e.to_string());
                 }
             }
+            Field::FolderRename(idx) => {
+                self.launchpad.rename_folder(*idx, &text);
+            }
             Field::Event(date, index) => {
                 let Some(evt) = today::Event::from_text(*date, &text) else {
                     let date = *date;

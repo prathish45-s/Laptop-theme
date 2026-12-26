@@ -80,7 +80,9 @@ Row("previews_enabled","Window previews",Toggle,"See open windows when you pause
 Row("minimize_arc_enabled","Minimize arc",Toggle,"Animate windows toward their icons when minimizing."),
 Row("search_enabled","Search",Toggle,"Enable the menu magnifier and search shortcut."),
 Row("control_center_enabled","Control Center",Toggle,"Save your preference for builds with quick controls."),
-Row("launchpad_enabled","Launchpad",Toggle,"Save your preference for builds with an application grid."),
+Row("launchpad_enabled","Launchpad",Toggle,"Enable the Launchpad application grid with folders."),
+Row("launchpad_custom_layout","Launchpad layout",Toggle,"Allow drag-to-reorder and custom folders persisted to disk."),
+Row("explorer_space_quicklook","Explorer Space Quick Look",Toggle,"Press Space on a selected File Explorer item to preview it."),
 Row("screenshots_enabled","Screenshots",Toggle,"Save your preference for builds with screen capture."),
 Row("app_menu_enabled","Application menu",Toggle,"Click the active app name to access its menu."),
 Row("today_enabled","Today",Toggle,"Show local events when you click the clock."),
@@ -319,7 +321,7 @@ impl Ui{
 self.reveal_bound=false;
         unsafe{let _=UnregisterHotKey(Some(self.bar.h),REVEAL);}
         if (self.cfg.game||self.cfg.hide)&&let Err(e)=register(self.bar.h,REVEAL,&self.cfg.value("reveal_hotkey","Alt+Shift+D")){
-            eprintln!("Reveal shortcut: {e}");
+            crate::log::warn(&format!("Reveal shortcut: {e}"));
         }else{self.reveal_bound=true;}
     }
     fn shortcut_status(&self)->Option<&'static str>{
@@ -362,6 +364,9 @@ local.insert(Config::parse(self.cfg.file(),&toml::to_string_pretty(&draft).map_e
             self.search=Some(search::Search::new(self.bar.h,&self.cfg));
         }
         self.dismiss_cards();
+        self.launchpad.set_custom_layout(self.cfg.launchpad_custom_layout);
+        if !self.cfg.launchpad_enabled{self.launchpad.close();}
+        self.explorer_ql.set_enabled(self.cfg.explorer_space_quicklook,self.displays.hidden);
         if !self.cfg.previews_enabled{self.cards=None;}else if cards.is_some(){self.cards=cards;}
         if !self.cfg.minimize_arc_enabled{self.proxy=None;}else if self.proxy.is_none(){self.proxy=minimize_anim::Proxy::new().ok();}
         unsafe{windows::Win32::UI::Shell::DragAcceptFiles(self.dock.h,self.cfg.dock.stacks);}

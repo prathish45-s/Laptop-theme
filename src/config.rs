@@ -38,6 +38,9 @@ pub struct Config {
     pub search: bool,
     pub win_tap: bool,
     pub quicklook: bool,
+    pub launchpad_enabled: bool,
+    pub launchpad_custom_layout: bool,
+    pub explorer_space_quicklook: bool,
     pub currency: bool,
     pub files: bool,
     pub es: Option<PathBuf>,
@@ -91,6 +94,8 @@ previews_enabled = true
 minimize_arc_enabled = true
 control_center_enabled = false
 launchpad_enabled = false
+launchpad_custom_layout = true
+explorer_space_quicklook = false
 screenshots_enabled = false
 dock_clock_enabled = true
 dock_calendar_enabled = true
@@ -121,7 +126,7 @@ pins = ['{system}\explorer.exe', '{system}\System32\notepad.exe']
         let raw=fs::read_to_string(&path)?;
         Self::parse(path.clone(),&raw).or_else(|e|{
             // Keep the malformed file on disk until an explicit repair.
-            eprintln!("Invalid config.toml: {e}. Starting in recovery mode.");
+            crate::log::warn(&format!("Invalid config.toml: {e}. Starting in recovery mode."));
             Self::parse(path,"taskbar_mode='none'\nsearch_enabled=false")
         })
     }
@@ -196,6 +201,15 @@ if !valid{return Err(io::Error::new(io::ErrorKind::InvalidData,format!("Invalid 
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             quicklook: enabled("quicklook_enabled"),
+            launchpad_enabled: values
+                .get("launchpad_enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            launchpad_custom_layout: enabled("launchpad_custom_layout"),
+            explorer_space_quicklook: values
+                .get("explorer_space_quicklook")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             currency: enabled("currency_enabled"),
             files: enabled("everything_enabled"),
             es: values

@@ -80,6 +80,14 @@ let color=|r:RECT|self.palette.iter().find(|(bounds,_)|*bounds==r||*bounds==RECT
         self.hidden=hide(&self.screen);
         for x in &mut self.rest{x.hidden=hide(&x.screen);}
     }
+    pub fn raise_z_order(&self){
+        for x in &self.rest{
+            if !x.hidden{
+                x.bar.raise_topmost();
+                if let Some(d)=&x.dock{d.raise_topmost();}
+            }
+        }
+    }
 }
 
 impl Ui{
@@ -187,7 +195,7 @@ self.displays.recolor([wallpaper_tint::rgb(self.cfg.fallback);2]);
     pub(super) fn route(&mut self,msg:&MSG)->Result<()>{
         let mut h=msg.hwnd;
 if self.settings_message(msg){return Ok(());}
-        if matches!(msg.message,WM_TIMER) && [SCAN,MINUTE,DEBOUNCE,REVEAL_END].contains(&msg.wParam.0){h=self.bar.h;}
+        if matches!(msg.message,WM_TIMER) && [SCAN,MINUTE,DEBOUNCE,REVEAL_END,launchpad::FOLDER_DWELL].contains(&msg.wParam.0){h=self.bar.h;}
         if matches!(msg.message,WM_HOTKEY|SEARCH_SHOW) && let Ok(p)=unsafe{cursor_position()}{
             let monitor=unsafe{MonitorFromPoint(p,MONITOR_DEFAULTTOPRIMARY)};
             if let Some(x)=self.displays.rest.iter().find(|a|a.screen.monitor==monitor){h=x.bar.h;}

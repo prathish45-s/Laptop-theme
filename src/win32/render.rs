@@ -615,6 +615,21 @@ impl Panel {
             self.visible = false;
         }
     }
+    pub fn raise_topmost(&self) {
+        if self.visible {
+            unsafe {
+                let _ = SetWindowPos(
+                    self.h,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
     // Region ownership passes to Windows on success. Limit input and visible
     // pixels to the pill and its tooltip without moving the canvas.
     pub fn clip_dock(
@@ -779,6 +794,7 @@ impl Drop for Panel {
         unsafe {
             self.hide();
             self.layer.take();
+            self.surface.take();
             let _ = DestroyWindow(self.h);
         }
     }
